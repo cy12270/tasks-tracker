@@ -5,15 +5,20 @@ use iced::widget::{
 };
 use iced::{Element, Length, Padding};
 
-use crate::model::{DraftTagKind, Filter, MemberId, NewTaskDraft, TaskItem, TaskTag};
+use crate::model::{DraftTagKind, Filter, Member, NewTaskDraft, TaskItem, TaskTag};
 use crate::theme;
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    ToggleAddMember,
+    MemberNameChanged(String),
+    MemberColorSelected(usize),
+    SubmitAddMember,
+    DeleteMember(u64),
     ToggleTask(u64),
     DeleteTask(u64),
     SetFilter(Filter),
-    OpenAddTask(MemberId),
+    OpenAddTask(u64),
     CancelAddTask,
     DraftTitleChanged(String),
     DraftTagSelected(DraftTagKind),
@@ -22,41 +27,68 @@ pub enum Message {
 }
 
 pub fn view<'a>(
+    members: &'a [Member],
     tasks: &'a [TaskItem],
     filter: Filter,
     draft: Option<&'a NewTaskDraft>,
+    adding_member: bool,
+    member_name_input: &'a str,
+    member_color_index: usize,
 ) -> Element<'a, Message> {
     let open_count = tasks.iter().filter(|t| !t.done).count();
     let done_count = tasks.iter().filter(|t| t.done).count();
 
     let body = responsive(move |size| {
-        let header = build_header(open_count, done_count, filter);
-        let two_columns = size.width >= 760.0;
+        let header = build_header(
+            members.len(),
+            open_count,
+            done_count,
+            filter,
+            adding_member,
+        );
 
-        let grid: Element<'_, Message> = if two_columns {
-            let top_row = Row::new()
-                .spacing(18)
-                .push(container(member_card(MemberId::Alex, tasks, filter, draft)).width(Length::Fill))
-                .push(container(member_card(MemberId::Elena, tasks, filter, draft)).width(Length::Fill));
-
-            let bottom_row = Row::new()
-                .spacing(18)
-                .push(container(member_card(MemberId::Marcus, tasks, filter, draft)).width(Length::Fill))
-                .push(container(member_card(MemberId::Sarah, tasks, filter, draft)).width(Length::Fill));
-
-            column![top_row, bottom_row].spacing(18).into()
-        } else {
-            let mut stack = Column::new().spacing(14);
-            for member in MemberId::ALL {
-                stack = stack.push(member_card(member, tasks, filter, draft));
-            }
-            stack.into()
-        };
-
-        let content = column![header, grid]
+        let mut content = Column::new()
             .spacing(22)
             .max_width(1040)
-            .width(Length::Fill);
+            .width(Length::Fill)
+            .push(header);
+
+        if members.is_empty() {
+            content = content.push(empty_state_card(member_name_input, member_color_index));
+        } else {
+            if adding_member {
+                content = content.push(add_member_bar(member_name_input, member_color_index));
+            }
+
+            let two_columns = size.width >= 760.0;
+            let grid: Element<'_, Message> = if two_columns {
+                let mut rows_col = Column::new().spacing(18);
+                for pair in members.chunks(2) {
+                    let mut r = Row::new().spacing(18);
+                    r = r.push(
+                        container(member_card(&pair[0], tasks, filter, draft)).width(Length::Fill),
+                    );
+                    if let Some(second) = pair.get(1) {
+                        r = r.push(
+                            container(member_card(second, tasks, filter, draft))
+                                .width(Length::Fill),
+                        );
+                    } else {
+                        r = r.push(container(space::horizontal()).width(Length::Fill));
+                    }
+                    rows_col = rows_col.push(r);
+                }
+                rows_col.into()
+            } else {
+                let mut stack = Column::new().spacing(14);
+                for member in members {
+                    stack = stack.push(member_card(member, tasks, filter, draft));
+                }
+                stack.into()
+            };
+
+            content = content.push(grid);
+        }
 
         let centered = container(content)
             .width(Length::Fill)
@@ -81,33 +113,63 @@ pub fn view<'a>(
         .into()
 }
 
-fn build_header<'a>(open_count: usize, done_count: usize, filter: Filter) -> Element<'a, Message> {
+fn build_header<'a>(
+    member_count: usize,
+    open_count: usize,
+    done_count: usize,
+    filter: Filter,
+    adding_member: bool,
+) -> Element<'a, Message> {
     let title = text("Team tasks")
         .size(28)
         .font(theme::font_bold())
         .color(theme::TEXT_PRIMARY);
 
-    let subtitle = text(format!(
-        "Mon, Nov 30 · {open_count} open · {done_count} done"
-    ))
-    .size(14)
-    .color(theme::TEXT_SECONDARY);
+    let subtitle_str = if member_count == 0 {
+        "Add team members to start tracking tasks".to_string()
+    } else {
+        let member_word = if member_count == 1 {
+            "member"
+        } else {
+            "members"
+        };
+        format!("{member_count} {member_word} · {open_count} open · {done_count} done")
+    };
 
+    let subtitle = text(subtitle_str).size(14).color(theme::TEXT_SECONDARY);
     let title_block = column![title, subtitle].spacing(4);
 
-    let filter_bar = container(
-        row![
-            filter_pill("All", Filter::All, filter),
-            filter_pill("Open", Filter::Open, filter),
-            filter_pill("Done", Filter::Done, filter),
-        ]
-        .spacing(4),
-    )
-    .padding(4)
-    .style(theme::filter_bar_style);
-
-    row![title_block, space::horizontal(), filter_bar]
+    let mut header_row = Row::new()
         .align_y(Vertical::Center)
+        .spacing(12)
+        .push(title_block)
+        .push(space::horizontal());
+
+    if member_count > 0 {
+        let filter_bar = container(
+            row![
+                filter_pill("All", Filter::All, filter),
+                filter_pill("Open", Filter::Open, filter),
+                filter_pill("Done", Filter::Done, filter),
+            ]
+            .spacing(4),
+        )
+        .padding(4)
+        .style(theme::filter_bar_style);
+
+        let add_member_btn = button(
+            text(if adding_member { "Close" } else { "+ Member" })
+                .size(13)
+                .font(theme::font_medium()),
+        )
+        .padding([8, 14])
+        .style(theme::secondary_button_style)
+        .on_press(Message::ToggleAddMember);
+
+        header_row = header_row.push(filter_bar).push(add_member_btn);
+    }
+
+    container(header_row)
         .padding(Padding {
             top: 0.0,
             right: 4.0,
@@ -115,6 +177,130 @@ fn build_header<'a>(open_count: usize, done_count: usize, filter: Filter) -> Ele
             left: 4.0,
         })
         .into()
+}
+
+fn empty_state_card<'a>(
+    member_name_input: &'a str,
+    member_color_index: usize,
+) -> Element<'a, Message> {
+    let heading = text("Add your first team member")
+        .size(18)
+        .font(theme::font_semibold())
+        .color(theme::TEXT_PRIMARY);
+
+    let hint = text("Create a block for each teammate, then add tasks directly inside their card.")
+        .size(14)
+        .color(theme::TEXT_SECONDARY);
+
+    let form = member_input_row(member_name_input, member_color_index, false);
+
+    let card = container(column![heading, hint, form].spacing(14))
+        .max_width(560)
+        .width(Length::Fill)
+        .padding([26, 26])
+        .style(theme::card_style);
+
+    container(card)
+        .width(Length::Fill)
+        .align_x(Horizontal::Center)
+        .padding(Padding {
+            top: 36.0,
+            right: 0.0,
+            bottom: 0.0,
+            left: 0.0,
+        })
+        .into()
+}
+
+fn add_member_bar<'a>(
+    member_name_input: &'a str,
+    member_color_index: usize,
+) -> Element<'a, Message> {
+    let label = text("New team member")
+        .size(14)
+        .font(theme::font_semibold())
+        .color(theme::TEXT_PRIMARY);
+
+    let form = member_input_row(member_name_input, member_color_index, true);
+
+    container(column![label, form].spacing(10))
+        .width(Length::Fill)
+        .padding([16, 18])
+        .style(theme::card_style)
+        .into()
+}
+
+fn member_input_row<'a>(
+    member_name_input: &'a str,
+    member_color_index: usize,
+    show_cancel: bool,
+) -> Element<'a, Message> {
+    let preview_initial = member_name_input
+        .trim()
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().to_string())
+        .unwrap_or_else(|| "+".to_string());
+
+    let preview_avatar = container(
+        text(preview_initial)
+            .size(14)
+            .font(theme::font_semibold()),
+    )
+    .width(36)
+    .height(36)
+    .align_x(Horizontal::Center)
+    .align_y(Vertical::Center)
+    .style(theme::avatar_style(member_color_index));
+
+    let name_input = text_input("Member name (e.g. Alex)", member_name_input)
+        .on_input(Message::MemberNameChanged)
+        .on_submit(Message::SubmitAddMember)
+        .padding([9, 12])
+        .size(14)
+        .style(theme::draft_input_style);
+
+    let mut swatches = Row::new().spacing(6).align_y(Vertical::Center);
+    for idx in 0..theme::AVATAR_PALETTES.len() {
+        let selected = idx == member_color_index % theme::AVATAR_PALETTES.len();
+        swatches = swatches.push(
+            button(text(if selected { "•" } else { "" }).size(14))
+                .width(24)
+                .height(24)
+                .padding(0)
+                .style(theme::swatch_button_style(idx, selected))
+                .on_press(Message::MemberColorSelected(idx)),
+        );
+    }
+
+    let submit_btn = button(text("Add member").size(13).font(theme::font_medium()))
+        .padding([9, 16])
+        .style(theme::primary_button_style)
+        .on_press(Message::SubmitAddMember);
+
+    let mut top = Row::new()
+        .spacing(12)
+        .align_y(Vertical::Center)
+        .push(preview_avatar)
+        .push(name_input)
+        .push(submit_btn);
+
+    if show_cancel {
+        let cancel_btn = button(text("Cancel").size(13))
+            .padding([9, 12])
+            .style(theme::icon_button_style)
+            .on_press(Message::ToggleAddMember);
+        top = top.push(cancel_btn);
+    }
+
+    let badge_row = row![
+        text("Badge color").size(12).color(theme::TEXT_SECONDARY),
+        swatches
+    ]
+    .spacing(10)
+    .align_y(Vertical::Center);
+
+    column![top, badge_row].spacing(10).into()
 }
 
 fn filter_pill<'a>(label: &'a str, target: Filter, current: Filter) -> Element<'a, Message> {
@@ -135,19 +321,20 @@ fn filter_pill<'a>(label: &'a str, target: Filter, current: Filter) -> Element<'
 }
 
 fn member_card<'a>(
-    member: MemberId,
+    member: &'a Member,
     tasks: &'a [TaskItem],
     filter: Filter,
     draft: Option<&'a NewTaskDraft>,
 ) -> Element<'a, Message> {
+    let member_id = member.id;
     let member_open = tasks
         .iter()
-        .filter(|t| t.member == member && !t.done)
+        .filter(|t| t.member_id == member_id && !t.done)
         .count();
 
     let visible_tasks: Vec<&TaskItem> = tasks
         .iter()
-        .filter(|t| t.member == member)
+        .filter(|t| t.member_id == member_id)
         .filter(|t| match filter {
             Filter::All => true,
             Filter::Open => !t.done,
@@ -164,9 +351,9 @@ fn member_card<'a>(
     .height(36)
     .align_x(Horizontal::Center)
     .align_y(Vertical::Center)
-    .style(theme::avatar_style(member));
+    .style(theme::avatar_style(member.color_index));
 
-    let name = text(member.name())
+    let name = text(&member.name)
         .size(16)
         .font(theme::font_semibold())
         .color(theme::TEXT_PRIMARY);
@@ -175,10 +362,10 @@ fn member_card<'a>(
         .size(13)
         .color(theme::TEXT_SECONDARY);
 
-    let is_adding_here = draft.is_some_and(|d| d.member == member);
+    let is_adding_here = draft.is_some_and(|d| d.member_id == member_id);
 
     let add_btn = button(
-        text(if is_adding_here { "×" } else { "+" })
+        text(if is_adding_here { "–" } else { "+" })
             .size(16)
             .font(theme::font_medium()),
     )
@@ -187,32 +374,58 @@ fn member_card<'a>(
     .on_press(if is_adding_here {
         Message::CancelAddTask
     } else {
-        Message::OpenAddTask(member)
+        Message::OpenAddTask(member_id)
     });
 
-    let card_header = row![avatar, name, space::horizontal(), count_label, add_btn]
-        .spacing(12)
-        .align_y(Vertical::Center)
-        .padding(Padding {
-            top: 2.0,
-            right: 0.0,
-            bottom: 12.0,
-            left: 0.0,
-        });
+    let remove_member_btn = button(text("×").size(14))
+        .padding([4, 7])
+        .style(theme::delete_button_style)
+        .on_press(Message::DeleteMember(member_id));
+
+    let card_header = row![
+        avatar,
+        name,
+        space::horizontal(),
+        count_label,
+        add_btn,
+        remove_member_btn
+    ]
+    .spacing(10)
+    .align_y(Vertical::Center)
+    .padding(Padding {
+        top: 2.0,
+        right: 0.0,
+        bottom: 12.0,
+        left: 0.0,
+    });
 
     let mut card_col = Column::new().push(card_header);
 
     if visible_tasks.is_empty() && !is_adding_here {
+        let empty_prompt: Element<'_, Message> = if filter == Filter::Done {
+            container(
+                text("No completed tasks yet")
+                    .size(13)
+                    .color(theme::TEXT_FAINT),
+            )
+            .padding([14, 4])
+            .into()
+        } else {
+            button(
+                text("+ Add a task")
+                    .size(14)
+                    .color(theme::TEXT_SECONDARY),
+            )
+            .width(Length::Fill)
+            .padding([12, 6])
+            .style(theme::task_row_button_style)
+            .on_press(Message::OpenAddTask(member_id))
+            .into()
+        };
+
         card_col = card_col
             .push(rule::horizontal(1).style(theme::divider_style))
-            .push(
-                container(
-                    text("No tasks in this view")
-                        .size(13)
-                        .color(theme::TEXT_FAINT),
-                )
-                .padding([14, 4]),
-            );
+            .push(empty_prompt);
     } else {
         for task in visible_tasks {
             card_col = card_col
@@ -221,7 +434,7 @@ fn member_card<'a>(
         }
     }
 
-    if let Some(d) = draft.filter(|d| d.member == member) {
+    if let Some(d) = draft.filter(|d| d.member_id == member_id) {
         card_col = card_col
             .push(rule::horizontal(1).style(theme::divider_style))
             .push(inline_add_form(d));

@@ -4,7 +4,7 @@ mod view;
 
 use iced::{Element, Size, Theme, window};
 
-use model::{Filter, NewTaskDraft, TaskItem, load_tasks, save_tasks};
+use model::{AppData, Filter, Member, NewTaskDraft, TaskItem, load_data, save_data};
 use view::Message;
 
 pub fn main() -> iced::Result {
@@ -20,21 +20,31 @@ pub fn main() -> iced::Result {
 }
 
 struct TeamTasksApp {
-    tasks: Vec<TaskItem>,
-    next_id: u64,
+    data: AppData,
+    next_member_id: u64,
+    next_task_id: u64,
     filter: Filter,
-    draft: Option<NewTaskDraft>,
+    task_draft: Option<NewTaskDraft>,
+    adding_member: bool,
+    member_name_input: String,
+    member_color_index: usize,
 }
 
 impl TeamTasksApp {
     fn new() -> Self {
-        let tasks = load_tasks();
-        let next_id = tasks.iter().map(|t| t.id).max().unwrap_or(0) + 1;
+        let data = load_data();
+        let next_member_id = data.members.iter().map(|m| m.id).max().unwrap_or(0) + 1;
+        let next_task_id = data.tasks.iter().map(|t| t.id).max().unwrap_or(0) + 1;
+        let member_color_index = data.members.len() % theme::AVATAR_PALETTES.len();
         Self {
-            tasks,
-            next_id,
+            data,
+            next_member_id,
+            next_task_id,
             filter: Filter::All,
-            draft: None,
+            task_draft: None,
+            adding_member: false,
+            member_name_input: String::new(),
+            member_color_index,
         }
     }
 
@@ -44,54 +54,97 @@ impl TeamTasksApp {
 
     fn update(&mut self, message: Message) {
         match message {
+            Message::ToggleAddMember => {
+                self.adding_member = !self.adding_member;
+                if self.adding_member {
+                    self.member_name_input.clear();
+                    self.member_color_index =
+                        self.data.members.len() % theme::AVATAR_PALETTES.len();
+                }
+            }
+            Message::MemberNameChanged(name) => {
+                self.member_name_input = name;
+            }
+            Message::MemberColorSelected(idx) => {
+                self.member_color_index = idx % theme::AVATAR_PALETTES.len();
+            }
+            Message::SubmitAddMember => {
+                let name = self.member_name_input.trim();
+                if !name.is_empty() {
+                    let member = Member {
+                        id: self.next_member_id,
+                        name: name.to_string(),
+                        color_index: self.member_color_index,
+                    };
+                    self.next_member_id += 1;
+                    self.data.members.push(member);
+                    self.member_name_input.clear();
+                    self.member_color_index =
+                        self.data.members.len() % theme::AVATAR_PALETTES.len();
+                    self.adding_member = false;
+                    save_data(&self.data);
+                }
+            }
+            Message::DeleteMember(member_id) => {
+                self.data.members.retain(|m| m.id != member_id);
+                self.data.tasks.retain(|t| t.member_id != member_id);
+                if self
+                    .task_draft
+                    .as_ref()
+                    .is_some_and(|d| d.member_id == member_id)
+                {
+                    self.task_draft = None;
+                }
+                save_data(&self.data);
+            }
             Message::ToggleTask(id) => {
-                if let Some(task) = self.tasks.iter_mut().find(|t| t.id == id) {
+                if let Some(task) = self.data.tasks.iter_mut().find(|t| t.id == id) {
                     task.done = !task.done;
-                    save_tasks(&self.tasks);
+                    save_data(&self.data);
                 }
             }
             Message::DeleteTask(id) => {
-                self.tasks.retain(|t| t.id != id);
-                save_tasks(&self.tasks);
+                self.data.tasks.retain(|t| t.id != id);
+                save_data(&self.data);
             }
             Message::SetFilter(filter) => {
                 self.filter = filter;
             }
-            Message::OpenAddTask(member) => {
-                self.draft = Some(NewTaskDraft::for_member(member));
+            Message::OpenAddTask(member_id) => {
+                self.task_draft = Some(NewTaskDraft::for_member(member_id));
             }
             Message::CancelAddTask => {
-                self.draft = None;
+                self.task_draft = None;
             }
             Message::DraftTitleChanged(title) => {
-                if let Some(draft) = &mut self.draft {
+                if let Some(draft) = &mut self.task_draft {
                     draft.title = title;
                 }
             }
             Message::DraftTagSelected(kind) => {
-                if let Some(draft) = &mut self.draft {
+                if let Some(draft) = &mut self.task_draft {
                     draft.tag_kind = kind;
                 }
             }
             Message::DraftTimeChanged(time_text) => {
-                if let Some(draft) = &mut self.draft {
+                if let Some(draft) = &mut self.task_draft {
                     draft.time_text = time_text;
                 }
             }
             Message::SubmitAddTask => {
-                if let Some(draft) = self.draft.take() {
+                if let Some(draft) = self.task_draft.take() {
                     let title = draft.title.trim();
                     if !title.is_empty() {
                         let task = TaskItem {
-                            id: self.next_id,
-                            member: draft.member,
+                            id: self.next_task_id,
+                            member_id: draft.member_id,
                             title: title.to_string(),
                             tag: draft.into_tag(),
                             done: false,
                         };
-                        self.next_id += 1;
-                        self.tasks.push(task);
-                        save_tasks(&self.tasks);
+                        self.next_task_id += 1;
+                        self.data.tasks.push(task);
+                        save_data(&self.data);
                     }
                 }
             }
@@ -99,6 +152,14 @@ impl TeamTasksApp {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        view::view(&self.tasks, self.filter, self.draft.as_ref())
+        view::view(
+            &self.data.members,
+            &self.data.tasks,
+            self.filter,
+            self.task_draft.as_ref(),
+            self.adding_member,
+            &self.member_name_input,
+            self.member_color_index,
+        )
     }
 }

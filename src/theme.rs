@@ -1,8 +1,6 @@
 use iced::widget::{button, checkbox, container, rule, text_input};
 use iced::{Background, Border, Color, Font, Shadow, Theme, Vector, font};
 
-use crate::model::MemberId;
-
 pub const BG_CANVAS: Color = Color::from_rgb(0.980, 0.980, 0.973); // #FAFAF8
 pub const BG_CARD: Color = Color::WHITE; // #FFFFFF
 pub const BORDER_CARD: Color = Color::from_rgb(0.925, 0.922, 0.906); // #ECEBE7
@@ -46,25 +44,35 @@ pub fn font_medium() -> Font {
     }
 }
 
-pub fn avatar_colors(member: MemberId) -> (Color, Color) {
-    match member {
-        MemberId::Alex => (
-            Color::from_rgb(0.863, 0.910, 1.000), // #DCE8FF
-            Color::from_rgb(0.153, 0.275, 0.565), // #274690
-        ),
-        MemberId::Elena => (
-            Color::from_rgb(0.988, 0.894, 0.925), // #FCE4EC
-            Color::from_rgb(0.612, 0.165, 0.357), // #9C2A5B
-        ),
-        MemberId::Marcus => (
-            Color::from_rgb(0.882, 0.953, 0.894), // #E1F3E4
-            Color::from_rgb(0.145, 0.412, 0.227), // #25693A
-        ),
-        MemberId::Sarah => (
-            Color::from_rgb(1.000, 0.941, 0.839), // #FFF0D6
-            Color::from_rgb(0.541, 0.353, 0.000), // #8A5A00
-        ),
-    }
+pub const AVATAR_PALETTES: [(Color, Color); 6] = [
+    (
+        Color::from_rgb(0.863, 0.910, 1.000), // #DCE8FF
+        Color::from_rgb(0.153, 0.275, 0.565), // #274690
+    ),
+    (
+        Color::from_rgb(0.988, 0.894, 0.925), // #FCE4EC
+        Color::from_rgb(0.612, 0.165, 0.357), // #9C2A5B
+    ),
+    (
+        Color::from_rgb(0.882, 0.953, 0.894), // #E1F3E4
+        Color::from_rgb(0.145, 0.412, 0.227), // #25693A
+    ),
+    (
+        Color::from_rgb(1.000, 0.941, 0.839), // #FFF0D6
+        Color::from_rgb(0.541, 0.353, 0.000), // #8A5A00
+    ),
+    (
+        Color::from_rgb(0.929, 0.914, 0.996), // #EDE9FE
+        Color::from_rgb(0.357, 0.129, 0.714), // #5B21B6
+    ),
+    (
+        Color::from_rgb(0.800, 0.984, 0.945), // #CCFBF1
+        Color::from_rgb(0.067, 0.369, 0.349), // #115E59
+    ),
+];
+
+pub fn avatar_colors(color_index: usize) -> (Color, Color) {
+    AVATAR_PALETTES[color_index % AVATAR_PALETTES.len()]
 }
 
 pub fn canvas_style(_theme: &Theme) -> container::Style {
@@ -93,14 +101,49 @@ pub fn card_style(_theme: &Theme) -> container::Style {
     }
 }
 
-pub fn avatar_style(member: MemberId) -> impl Fn(&Theme) -> container::Style {
-    let (bg, fg) = avatar_colors(member);
+pub fn avatar_style(color_index: usize) -> impl Fn(&Theme) -> container::Style {
+    let (bg, fg) = avatar_colors(color_index);
     move |_theme: &Theme| container::Style {
         background: Some(Background::Color(bg)),
         text_color: Some(fg),
         border: Border {
             radius: 18.0.into(),
             ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+pub fn swatch_button_style(
+    color_index: usize,
+    selected: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    let (bg, fg) = avatar_colors(color_index);
+    move |_theme: &Theme, _status: button::Status| button::Style {
+        background: Some(Background::Color(bg)),
+        text_color: fg,
+        border: Border {
+            color: if selected { fg } else { Color::TRANSPARENT },
+            width: if selected { 2.0 } else { 0.0 },
+            radius: 12.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn secondary_button_style(_theme: &Theme, status: button::Status) -> button::Style {
+    let bg = match status {
+        button::Status::Hovered => PILL_BAR_BG,
+        button::Status::Pressed => BORDER_CARD,
+        _ => BG_CARD,
+    };
+    button::Style {
+        background: Some(Background::Color(bg)),
+        text_color: TEXT_PRIMARY,
+        border: Border {
+            color: BORDER_CARD,
+            width: 1.0,
+            radius: 10.0.into(),
         },
         ..Default::default()
     }
