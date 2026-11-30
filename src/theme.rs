@@ -411,3 +411,25 @@ pub fn draft_input_style(_theme: &Theme, status: text_input::Status) -> text_inp
         selection: Color::from_rgba(0.231, 0.435, 0.878, 0.2),
     }
 }
+
+pub fn status_banner_style(is_error: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_theme: &Theme| {
+        let (bg, fg) = if is_error {
+            (TAG_URGENT_BG, TAG_URGENT_FG)
+        } else {
+            (
+                Color::from_rgb(0.882, 0.953, 0.894), // #E1F3E4
+                Color::from_rgb(0.145, 0.412, 0.227), // #25693A
+            )
+        };
+        container::Style {
+            background: Some(Background::Color(bg)),
+            text_color: Some(fg),
+            border: Border {
+                radius: 12.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+}

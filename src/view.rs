@@ -5,8 +5,15 @@ use iced::widget::{
 };
 use iced::{Element, Length, Padding};
 
+use crate::datetime;
 use crate::model::{DraftTagKind, Filter, Member, NewTaskDraft, TaskItem, TaskTag};
 use crate::theme;
+
+#[derive(Debug, Clone)]
+pub struct StatusNotice {
+    pub message: String,
+    pub is_error: bool,
+}
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -22,10 +29,14 @@ pub enum Message {
     CancelAddTask,
     DraftTitleChanged(String),
     DraftTagSelected(DraftTagKind),
-    DraftTimeChanged(String),
+    DraftDateTimeChanged(String),
     SubmitAddTask,
+    ImportToml,
+    ExportToml,
+    DismissNotice,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn view<'a>(
     members: &'a [Member],
     tasks: &'a [TaskItem],
@@ -34,6 +45,7 @@ pub fn view<'a>(
     adding_member: bool,
     member_name_input: &'a str,
     member_color_index: usize,
+    notice: Option<&'a StatusNotice>,
 ) -> Element<'a, Message> {
     let open_count = tasks.iter().filter(|t| !t.done).count();
     let done_count = tasks.iter().filter(|t| t.done).count();
@@ -48,10 +60,14 @@ pub fn view<'a>(
         );
 
         let mut content = Column::new()
-            .spacing(22)
+            .spacing(20)
             .max_width(1040)
             .width(Length::Fill)
             .push(header);
+
+        if let Some(n) = notice {
+            content = content.push(status_banner(n));
+        }
 
         if members.is_empty() {
             content = content.push(empty_state_card(member_name_input, member_color_index));
@@ -113,6 +129,28 @@ pub fn view<'a>(
         .into()
 }
 
+fn status_banner<'a>(notice: &'a StatusNotice) -> Element<'a, Message> {
+    let dismiss = button(text("×").size(14))
+        .padding([2, 7])
+        .style(theme::icon_button_style)
+        .on_press(Message::DismissNotice);
+
+    container(
+        row![
+            text(&notice.message)
+                .size(13)
+                .font(theme::font_medium()),
+            space::horizontal(),
+            dismiss
+        ]
+        .align_y(Vertical::Center),
+    )
+    .width(Length::Fill)
+    .padding([10, 14])
+    .style(theme::status_banner_style(notice.is_error))
+    .into()
+}
+
 fn build_header<'a>(
     member_count: usize,
     open_count: usize,
@@ -126,7 +164,7 @@ fn build_header<'a>(
         .color(theme::TEXT_PRIMARY);
 
     let subtitle_str = if member_count == 0 {
-        "Add team members to start tracking tasks".to_string()
+        "Add team members or import a TOML file to begin".to_string()
     } else {
         let member_word = if member_count == 1 {
             "member"
@@ -139,9 +177,14 @@ fn build_header<'a>(
     let subtitle = text(subtitle_str).size(14).color(theme::TEXT_SECONDARY);
     let title_block = column![title, subtitle].spacing(4);
 
+    let import_btn = button(text("Import").size(13).font(theme::font_medium()))
+        .padding([8, 12])
+        .style(theme::secondary_button_style)
+        .on_press(Message::ImportToml);
+
     let mut header_row = Row::new()
         .align_y(Vertical::Center)
-        .spacing(12)
+        .spacing(8)
         .push(title_block)
         .push(space::horizontal());
 
@@ -157,16 +200,27 @@ fn build_header<'a>(
         .padding(4)
         .style(theme::filter_bar_style);
 
+        let export_btn = button(text("Export").size(13).font(theme::font_medium()))
+            .padding([8, 12])
+            .style(theme::secondary_button_style)
+            .on_press(Message::ExportToml);
+
         let add_member_btn = button(
             text(if adding_member { "Close" } else { "+ Member" })
                 .size(13)
                 .font(theme::font_medium()),
         )
         .padding([8, 14])
-        .style(theme::secondary_button_style)
+        .style(theme::primary_button_style)
         .on_press(Message::ToggleAddMember);
 
-        header_row = header_row.push(filter_bar).push(add_member_btn);
+        header_row = header_row
+            .push(filter_bar)
+            .push(import_btn)
+            .push(export_btn)
+            .push(add_member_btn);
+    } else {
+        header_row = header_row.push(import_btn);
     }
 
     container(header_row)
@@ -188,9 +242,11 @@ fn empty_state_card<'a>(
         .font(theme::font_semibold())
         .color(theme::TEXT_PRIMARY);
 
-    let hint = text("Create a block for each teammate, then add tasks directly inside their card.")
-        .size(14)
-        .color(theme::TEXT_SECONDARY);
+    let hint = text(
+        "Create a block for each teammate, or click Import above to load an existing TOML file.",
+    )
+    .size(14)
+    .color(theme::TEXT_SECONDARY);
 
     let form = member_input_row(member_name_input, member_color_index, false);
 
@@ -506,8 +562,8 @@ fn task_row<'a>(task: &'a TaskItem) -> Element<'a, Message> {
 fn render_tag<'a>(tag: &'a TaskTag) -> Option<Element<'a, Message>> {
     match tag {
         TaskTag::None => None,
-        TaskTag::Time(label) => Some(
-            text(label)
+        TaskTag::DateTime(iso) => Some(
+            text(datetime::format_display(iso))
                 .size(12)
                 .font(theme::font_medium())
                 .color(theme::TEXT_SECONDARY)
@@ -536,25 +592,17 @@ fn inline_add_form<'a>(draft: &'a NewTaskDraft) -> Element<'a, Message> {
         .size(14)
         .style(theme::draft_input_style);
 
-    let mut tag_row = Row::new()
+    let tag_row = Row::new()
         .spacing(6)
         .align_y(Vertical::Center)
         .push(tag_chip("None", DraftTagKind::None, draft.tag_kind))
         .push(tag_chip("Urgent", DraftTagKind::Urgent, draft.tag_kind))
         .push(tag_chip("In review", DraftTagKind::InReview, draft.tag_kind))
-        .push(tag_chip("Time", DraftTagKind::Time, draft.tag_kind));
-
-    if draft.tag_kind == DraftTagKind::Time {
-        tag_row = tag_row.push(
-            text_input("e.g. 3:00 PM", &draft.time_text)
-                .on_input(Message::DraftTimeChanged)
-                .on_submit(Message::SubmitAddTask)
-                .padding([5, 8])
-                .size(12)
-                .width(105)
-                .style(theme::draft_input_style),
-        );
-    }
+        .push(tag_chip(
+            "Date / Time",
+            DraftTagKind::DateTime,
+            draft.tag_kind,
+        ));
 
     let add_btn = button(text("Add").size(13).font(theme::font_medium()))
         .padding([6, 14])
@@ -570,8 +618,28 @@ fn inline_add_form<'a>(draft: &'a NewTaskDraft) -> Element<'a, Message> {
         .spacing(8)
         .align_y(Vertical::Center);
 
-    column![title_input, controls_row]
-        .spacing(10)
+    let mut form_col = Column::new().spacing(10).push(title_input);
+
+    if draft.tag_kind == DraftTagKind::DateTime {
+        let dt_input = text_input(
+            "e.g. 11:30 AM, 14:30, Thu, Apr 15, or 2026-04-15 14:30",
+            &draft.datetime_input,
+        )
+        .on_input(Message::DraftDateTimeChanged)
+        .on_submit(Message::SubmitAddTask)
+        .padding([7, 10])
+        .size(13)
+        .style(theme::draft_input_style);
+
+        form_col = form_col.push(dt_input);
+    }
+
+    if let Some(err) = &draft.error {
+        form_col = form_col.push(text(err).size(12).color(theme::TAG_URGENT_FG));
+    }
+
+    form_col
+        .push(controls_row)
         .padding(Padding {
             top: 12.0,
             right: 2.0,
