@@ -1,0 +1,52 @@
+name: Build & Release (Windows & macOS)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            asset_path: target/release/team-tasks.exe
+            asset_name: team-tasks-windows-x64.exe
+          - os: macos-latest
+            asset_path: target/release/team-tasks
+            asset_name: team-tasks-macos-arm64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package macOS binary as zip
+        if: matrix.os == 'macos-latest'
+        run: zip -j team-tasks-macos-arm64.zip target/release/team-tasks
+
+      - name: Upload to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ matrix.os == 'windows-latest' && 'target/release/team-tasks.exe' || 'team-tasks-macos-arm64.zip' }}
