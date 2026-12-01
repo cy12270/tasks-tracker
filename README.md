@@ -1,4 +1,5 @@
-updata method
+# Method for Update 
+
 1. new code push to main
 
 2. go github --> click  Releases page 

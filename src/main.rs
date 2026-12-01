@@ -1,4 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod datetime;
 mod model;
 mod theme;
@@ -11,13 +13,18 @@ use model::{
 };
 use view::{Message, StatusNotice};
 
+const APP_ICON: &[u8] = include_bytes!("../assets/icon.png");
+
 pub fn main() -> iced::Result {
+    let icon = window::icon::from_file_data(APP_ICON, None).ok();
+
     iced::application(TeamTasksApp::new, TeamTasksApp::update, TeamTasksApp::view)
         .title("Team tasks")
         .theme(TeamTasksApp::theme)
         .window(window::Settings {
             size: Size::new(980.0, 720.0),
             min_size: Some(Size::new(500.0, 440.0)),
+            icon,
             ..Default::default()
         })
         .run()
