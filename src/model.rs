@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 use crate::datetime;
 
@@ -49,6 +50,30 @@ pub struct AppData {
     pub members: Vec<Member>,
     #[serde(default)]
     pub tasks: Vec<TaskItem>,
+}
+
+impl AppData {
+    pub fn next_member_id(&self) -> u64 {
+        self.members.iter().map(|m| m.id).max().unwrap_or(0) + 1
+    }
+
+    pub fn next_task_id(&self) -> u64 {
+        self.tasks.iter().map(|t| t.id).max().unwrap_or(0) + 1
+    }
+
+    pub fn resolve_member_id(&self, name_or_id: &str) -> Option<u64> {
+        let trimmed = name_or_id.trim();
+        if let Ok(id) = trimmed.parse::<u64>() {
+            if self.members.iter().any(|m| m.id == id) {
+                return Some(id);
+            }
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        self.members
+            .iter()
+            .find(|m| m.name.trim().to_ascii_lowercase() == lower)
+            .map(|m| m.id)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,18 +128,18 @@ impl NewTaskDraft {
     }
 }
 
-// --- Clean TOML import/export schema ---
+// --- Clean portable JSON import/export schema ---
 
 #[derive(Debug, Serialize, Deserialize)]
-struct TomlDocument {
+struct JsonDocument {
     #[serde(default)]
     members: Vec<Member>,
     #[serde(default)]
-    tasks: Vec<TomlTask>,
+    tasks: Vec<JsonTask>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct TomlTask {
+struct JsonTask {
     id: u64,
     member_id: u64,
     title: String,
@@ -126,9 +151,12 @@ struct TomlTask {
     /// Optional status tag: `"urgent"` or `"in_review"`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     status: Option<String>,
+    /// Optional raw internal tag (allows importing ~/.team-tasks.json directly)
+    #[serde(default, skip_serializing)]
+    tag: Option<TaskTag>,
 }
 
-pub fn export_toml(data: &AppData) -> Result<String, String> {
+pub fn export_json(data: &AppData) -> Result<String, String> {
     let tasks = data
         .tasks
         .iter()
@@ -139,28 +167,29 @@ pub fn export_toml(data: &AppData) -> Result<String, String> {
                 TaskTag::Urgent => (None, Some("urgent".to_string())),
                 TaskTag::InReview => (None, Some("in_review".to_string())),
             };
-            TomlTask {
+            JsonTask {
                 id: t.id,
                 member_id: t.member_id,
                 title: t.title.clone(),
                 done: t.done,
                 due,
                 status,
+                tag: None,
             }
         })
         .collect();
 
-    let doc = TomlDocument {
+    let doc = JsonDocument {
         members: data.members.clone(),
         tasks,
     };
 
-    toml::to_string_pretty(&doc).map_err(|e| format!("Failed to serialize TOML: {e}"))
+    serde_json::to_string_pretty(&doc).map_err(|e| format!("Failed to serialize JSON: {e}"))
 }
 
-pub fn import_toml(content: &str) -> Result<AppData, String> {
-    let doc: TomlDocument =
-        toml::from_str(content).map_err(|e| format!("Invalid TOML format: {e}"))?;
+pub fn import_json(content: &str) -> Result<AppData, String> {
+    let doc: JsonDocument =
+        serde_json::from_str(content).map_err(|e| format!("Invalid JSON format: {e}"))?;
 
     let member_ids: HashSet<u64> = doc.members.iter().map(|m| m.id).collect();
     let mut tasks = Vec::with_capacity(doc.tasks.len());
@@ -186,9 +215,25 @@ pub fn import_toml(content: &str) -> Result<AppData, String> {
             }
         } else if let Some(due_raw) = t.due.as_deref() {
             let iso = datetime::parse_to_iso(due_raw).map_err(|e| {
-                format!("Invalid due date/time \"{due_raw}\" on task \"{}\": {e}", t.title)
+                format!(
+                    "Invalid due date/time \"{due_raw}\" on task \"{}\": {e}",
+                    t.title
+                )
             })?;
             TaskTag::DateTime(iso)
+        } else if let Some(raw_tag) = t.tag {
+            match raw_tag {
+                TaskTag::DateTime(due_raw) => {
+                    let iso = datetime::parse_to_iso(&due_raw).map_err(|e| {
+                        format!(
+                            "Invalid due date/time \"{due_raw}\" on task \"{}\": {e}",
+                            t.title
+                        )
+                    })?;
+                    TaskTag::DateTime(iso)
+                }
+                other => other,
+            }
         } else {
             TaskTag::None
         };
@@ -210,10 +255,16 @@ pub fn import_toml(content: &str) -> Result<AppData, String> {
 
 // --- Local JSON persistence ---
 
-fn storage_path() -> Option<PathBuf> {
+pub fn storage_path() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(|home| PathBuf::from(home).join(".team-tasks.json"))
+}
+
+pub fn storage_modified() -> Option<SystemTime> {
+    storage_path()
+        .and_then(|p| std::fs::metadata(p).ok())
+        .and_then(|m| m.modified().ok())
 }
 
 pub fn load_data() -> AppData {
@@ -239,7 +290,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn toml_roundtrip_preserves_members_tasks_and_iso_dates() {
+    fn json_roundtrip_preserves_members_tasks_and_iso_dates() {
         let data = AppData {
             members: vec![
                 Member {
@@ -278,31 +329,32 @@ mod tests {
             ],
         };
 
-        let serialized = export_toml(&data).expect("export toml");
-        assert!(serialized.contains("due = \"2026-11-30T11:30:00\""));
-        assert!(serialized.contains("status = \"urgent\""));
-        assert!(serialized.contains("status = \"in_review\""));
+        let serialized = export_json(&data).expect("export json");
+        assert!(serialized.contains("\"due\": \"2026-11-30T11:30:00\""));
+        assert!(serialized.contains("\"status\": \"urgent\""));
+        assert!(serialized.contains("\"status\": \"in_review\""));
 
-        let imported = import_toml(&serialized).expect("import toml");
+        let imported = import_json(&serialized).expect("import json");
         assert_eq!(imported, data);
     }
 
     #[test]
-    fn toml_import_normalizes_flexible_due_formats_to_iso() {
-        let raw = r#"
-[[members]]
-id = 1
-name = "Marcus"
-color_index = 2
-
-[[tasks]]
-id = 10
-member_id = 1
-title = "Sync with finance"
-done = false
-due = "2026-12-03 2:15 PM"
-"#;
-        let imported = import_toml(raw).expect("import flexible toml");
+    fn json_import_normalizes_flexible_due_formats_to_iso() {
+        let raw = r#"{
+  "members": [
+    { "id": 1, "name": "Marcus", "color_index": 2 }
+  ],
+  "tasks": [
+    {
+      "id": 10,
+      "member_id": 1,
+      "title": "Sync with finance",
+      "done": false,
+      "due": "2026-12-03 2:15 PM"
+    }
+  ]
+}"#;
+        let imported = import_json(raw).expect("import flexible json");
         assert_eq!(imported.tasks.len(), 1);
         assert_eq!(
             imported.tasks[0].tag,

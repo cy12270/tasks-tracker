@@ -5,8 +5,8 @@ use iced::widget::{
 };
 use iced::{Element, Length, Padding};
 
-use crate::datetime;
-use crate::model::{DraftTagKind, Filter, Member, NewTaskDraft, TaskItem, TaskTag};
+use team_tasks::datetime;
+use team_tasks::model::{DraftTagKind, Filter, Member, NewTaskDraft, TaskItem, TaskTag};
 use crate::theme;
 
 #[derive(Debug, Clone)]
@@ -31,8 +31,9 @@ pub enum Message {
     DraftTagSelected(DraftTagKind),
     DraftDateTimeChanged(String),
     SubmitAddTask,
-    ImportToml,
-    ExportToml,
+    ImportJson,
+    ExportJson,
+    ReloadFromDisk,
     DismissNotice,
 }
 
@@ -164,7 +165,7 @@ fn build_header<'a>(
         .color(theme::TEXT_PRIMARY);
 
     let subtitle_str = if member_count == 0 {
-        "Add team members or import a TOML file to begin".to_string()
+        "Add team members or import a JSON file to begin".to_string()
     } else {
         let member_word = if member_count == 1 {
             "member"
@@ -180,7 +181,7 @@ fn build_header<'a>(
     let import_btn = button(text("Import").size(13).font(theme::font_medium()))
         .padding([8, 12])
         .style(theme::secondary_button_style)
-        .on_press(Message::ImportToml);
+        .on_press(Message::ImportJson);
 
     let mut header_row = Row::new()
         .align_y(Vertical::Center)
@@ -203,7 +204,7 @@ fn build_header<'a>(
         let export_btn = button(text("Export").size(13).font(theme::font_medium()))
             .padding([8, 12])
             .style(theme::secondary_button_style)
-            .on_press(Message::ExportToml);
+            .on_press(Message::ExportJson);
 
         let add_member_btn = button(
             text(if adding_member { "Close" } else { "+ Member" })
@@ -243,7 +244,7 @@ fn empty_state_card<'a>(
         .color(theme::TEXT_PRIMARY);
 
     let hint = text(
-        "Create a block for each teammate, or click Import above to load an existing TOML file.",
+        "Create a block for each teammate, or click Import above to load an existing JSON file.",
     )
     .size(14)
     .color(theme::TEXT_SECONDARY);

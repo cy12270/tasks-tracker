@@ -1,15 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod datetime;
-mod model;
 mod theme;
 mod view;
 
-use iced::{Element, Size, Theme, window};
+use std::time::SystemTime;
 
-use model::{
-    AppData, Filter, Member, NewTaskDraft, TaskItem, export_toml, import_toml, load_data, save_data,
+use iced::{Element, Event, Size, Subscription, Theme, event, window};
+
+use team_tasks::model::{
+    AppData, Filter, Member, NewTaskDraft, TaskItem, export_json, import_json, load_data,
+    save_data, storage_modified,
 };
 use view::{Message, StatusNotice};
 
@@ -21,6 +21,7 @@ pub fn main() -> iced::Result {
     iced::application(TeamTasksApp::new, TeamTasksApp::update, TeamTasksApp::view)
         .title("Team tasks")
         .theme(TeamTasksApp::theme)
+        .subscription(TeamTasksApp::subscription)
         .window(window::Settings {
             size: Size::new(980.0, 720.0),
             min_size: Some(Size::new(500.0, 440.0)),
@@ -32,6 +33,7 @@ pub fn main() -> iced::Result {
 
 struct TeamTasksApp {
     data: AppData,
+    last_disk_mtime: Option<SystemTime>,
     next_member_id: u64,
     next_task_id: u64,
     filter: Filter,
@@ -45,11 +47,13 @@ struct TeamTasksApp {
 impl TeamTasksApp {
     fn new() -> Self {
         let data = load_data();
-        let next_member_id = data.members.iter().map(|m| m.id).max().unwrap_or(0) + 1;
-        let next_task_id = data.tasks.iter().map(|t| t.id).max().unwrap_or(0) + 1;
+        let last_disk_mtime = storage_modified();
+        let next_member_id = data.next_member_id();
+        let next_task_id = data.next_task_id();
         let member_color_index = data.members.len() % theme::AVATAR_PALETTES.len();
         Self {
             data,
+            last_disk_mtime,
             next_member_id,
             next_task_id,
             filter: Filter::All,
@@ -65,14 +69,34 @@ impl TeamTasksApp {
         Theme::Light
     }
 
+    fn subscription(&self) -> Subscription<Message> {
+        event::listen_with(|ev, _status, _id| match ev {
+            Event::Window(window::Event::Focused) => Some(Message::ReloadFromDisk),
+            _ => None,
+        })
+    }
+
     fn sync_next_ids(&mut self) {
-        self.next_member_id = self.data.members.iter().map(|m| m.id).max().unwrap_or(0) + 1;
-        self.next_task_id = self.data.tasks.iter().map(|t| t.id).max().unwrap_or(0) + 1;
+        self.next_member_id = self.data.next_member_id();
+        self.next_task_id = self.data.next_task_id();
         self.member_color_index = self.data.members.len() % theme::AVATAR_PALETTES.len();
+    }
+
+    fn persist(&mut self) {
+        save_data(&self.data);
+        self.last_disk_mtime = storage_modified();
     }
 
     fn update(&mut self, message: Message) {
         match message {
+            Message::ReloadFromDisk => {
+                let current_mtime = storage_modified();
+                if current_mtime.is_some() && current_mtime != self.last_disk_mtime {
+                    self.data = load_data();
+                    self.last_disk_mtime = current_mtime;
+                    self.sync_next_ids();
+                }
+            }
             Message::ToggleAddMember => {
                 self.adding_member = !self.adding_member;
                 if self.adding_member {
@@ -102,7 +126,7 @@ impl TeamTasksApp {
                         self.data.members.len() % theme::AVATAR_PALETTES.len();
                     self.adding_member = false;
                     self.notice = None;
-                    save_data(&self.data);
+                    self.persist();
                 }
             }
             Message::DeleteMember(member_id) => {
@@ -115,17 +139,17 @@ impl TeamTasksApp {
                 {
                     self.task_draft = None;
                 }
-                save_data(&self.data);
+                self.persist();
             }
             Message::ToggleTask(id) => {
                 if let Some(task) = self.data.tasks.iter_mut().find(|t| t.id == id) {
                     task.done = !task.done;
-                    save_data(&self.data);
+                    self.persist();
                 }
             }
             Message::DeleteTask(id) => {
                 self.data.tasks.retain(|t| t.id != id);
-                save_data(&self.data);
+                self.persist();
             }
             Message::SetFilter(filter) => {
                 self.filter = filter;
@@ -174,7 +198,7 @@ impl TeamTasksApp {
                             self.next_task_id += 1;
                             self.data.tasks.push(task);
                             self.task_draft = None;
-                            save_data(&self.data);
+                            self.persist();
                         }
                         Err(err) => {
                             draft.error = Some(err);
@@ -182,20 +206,20 @@ impl TeamTasksApp {
                     }
                 }
             }
-            Message::ExportToml => {
+            Message::ExportJson => {
                 if let Some(path) = rfd::FileDialog::new()
-                    .set_file_name("team-tasks.toml")
-                    .add_filter("TOML files", &["toml"])
+                    .set_file_name("team-tasks.json")
+                    .add_filter("JSON files", &["json"])
                     .save_file()
                 {
-                    match export_toml(&self.data)
-                        .and_then(|content| std::fs::write(&path, content).map_err(|e| e.to_string()))
-                    {
+                    match export_json(&self.data).and_then(|content| {
+                        std::fs::write(&path, content).map_err(|e| e.to_string())
+                    }) {
                         Ok(()) => {
                             let display_name = path
                                 .file_name()
                                 .and_then(|n| n.to_str())
-                                .unwrap_or("team-tasks.toml");
+                                .unwrap_or("team-tasks.json");
                             self.notice = Some(StatusNotice {
                                 message: format!("Exported to {display_name}"),
                                 is_error: false,
@@ -210,14 +234,14 @@ impl TeamTasksApp {
                     }
                 }
             }
-            Message::ImportToml => {
+            Message::ImportJson => {
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("TOML files", &["toml"])
+                    .add_filter("JSON files", &["json"])
                     .pick_file()
                 {
                     match std::fs::read_to_string(&path)
                         .map_err(|e| e.to_string())
-                        .and_then(|content| import_toml(&content))
+                        .and_then(|content| import_json(&content))
                     {
                         Ok(imported) => {
                             let member_count = imported.members.len();
@@ -226,7 +250,7 @@ impl TeamTasksApp {
                             self.sync_next_ids();
                             self.task_draft = None;
                             self.adding_member = false;
-                            save_data(&self.data);
+                            self.persist();
                             self.notice = Some(StatusNotice {
                                 message: format!(
                                     "Imported {member_count} members and {task_count} tasks"
